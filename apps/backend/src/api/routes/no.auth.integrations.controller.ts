@@ -270,6 +270,21 @@ export class NoAuthIntegrationsController {
           : undefined
       );
 
+    // A connect started through the public API for a customer (group): the
+    // channel joins it now; a page-picking provider joins it again once the
+    // page is saved (saveProviderPage), so the key stays until then
+    const customer = await ioRedis.get(`customer:${body.state}`);
+    if (customer) {
+      await this._integrationService.updateIntegrationGroup(
+        org.id,
+        createUpdate.id,
+        customer
+      );
+      if (!integrationProvider.isBetweenSteps || refresh) {
+        await ioRedis.del(`customer:${body.state}`);
+      }
+    }
+
     this._refreshIntegrationService
       .startRefreshWorkflow(org.id, createUpdate.id, integrationProvider)
       .catch((err) => {
@@ -362,7 +377,18 @@ export class NoAuthIntegrationsController {
 
     const org = await this._organizationService.getOrgById(organization);
 
-    return this._integrationService.saveProviderPage(org.id, id, body);
+    const customer = await ioRedis.get(`customer:${body.state}`);
+    const saved = await this._integrationService.saveProviderPage(
+      org.id,
+      id,
+      body,
+      customer || undefined
+    );
+    if (customer) {
+      await ioRedis.del(`customer:${body.state}`);
+    }
+
+    return saved;
   }
 
   @Post('/extension-refresh')

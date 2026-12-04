@@ -586,6 +586,19 @@ export class IntegrationRepository {
     });
   }
 
+  createCustomer(orgId: string, name: string) {
+    return this._customers.model.customer.create({
+      select: {
+        id: true,
+        name: true,
+      },
+      data: {
+        name,
+        orgId,
+      },
+    });
+  }
+
   getCustomerByName(orgId: string, name: string) {
     return this._customers.model.customer.findFirst({
       where: {

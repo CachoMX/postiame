@@ -59,6 +59,16 @@ import { GetOrgActivityDto } from '@gitroom/nestjs-libraries/dtos/analytics/get.
 import { ResetCreditsDto } from '@gitroom/nestjs-libraries/dtos/billing/reset.credits.dto';
 import { SubscriptionService } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/subscription.service';
 import dayjs from 'dayjs';
+import { CustomerNameDto } from '@gitroom/nestjs-libraries/dtos/integrations/customer.name.dto';
+
+const isHttpUrl = (value: string) => {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'https:' || protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
 
 @ApiTags('Public API')
 @Controller('/public/v1')
@@ -317,6 +327,16 @@ export class PublicIntegrationsController {
     );
   }
 
+  // Find-or-create a customer (group) by name
+  @Post('/groups')
+  async createGroup(
+    @GetOrgFromRequest() org: Organization,
+    @Body() body: CustomerNameDto
+  ) {
+    Sentry.metrics.count('public_api-request', 1);
+    return this._integrationService.createCustomer(org.id, body.name.trim());
+  }
+
   @Get('/integrations')
   async listIntegration(
     @GetOrgFromRequest() org: Organization,
@@ -331,6 +351,10 @@ export class PublicIntegrationsController {
         identifier: integration.providerIdentifier,
         picture: integration.picture,
         disabled: integration.disabled,
+        // the token expired and the channel must be connected again
+        refreshNeeded: integration.refreshNeeded,
+        // still waiting for its page / account to be picked
+        inBetweenSteps: integration.inBetweenSteps,
         profile: integration.profile,
         customer: integration.customer
           ? {
@@ -346,9 +370,29 @@ export class PublicIntegrationsController {
   async getIntegrationUrl(
     @Param('integration') integration: string,
     @Query('refresh') refresh: string,
-    @GetOrgFromRequest() org: Organization
+    @GetOrgFromRequest() org: Organization,
+    // optional: the customer (group) the new channel joins
+    @Query('customer') customer?: string,
+    // optional: where the browser goes once the channel is connected
+    @Query('redirectUrl') redirectUrl?: string
   ) {
     Sentry.metrics.count('public_api-request', 1);
+    if (redirectUrl && !isHttpUrl(redirectUrl)) {
+      throw new HttpException(
+        { msg: 'redirectUrl must be an http(s) URL' },
+        400
+      );
+    }
+
+    if (
+      customer &&
+      !(await this._integrationService.customers(org.id)).some(
+        (p) => p.id === customer
+      )
+    ) {
+      throw new HttpException({ msg: 'Customer not found' }, 400);
+    }
+
     if (
       !this._integrationManager
         .getAllowedSocialsIntegrations()
@@ -383,6 +427,14 @@ export class PublicIntegrationsController {
 
       if (refresh) {
         await ioRedis.set(`refresh:${state}`, refresh, 'EX', 3600);
+      }
+
+      if (redirectUrl) {
+        await ioRedis.set(`redirect:${state}`, redirectUrl, 'EX', 3600);
+      }
+
+      if (customer) {
+        await ioRedis.set(`customer:${state}`, customer, 'EX', 3600);
       }
 
       await ioRedis.set(`organization:${state}`, org.id, 'EX', 3600);

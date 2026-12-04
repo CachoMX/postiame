@@ -413,7 +413,13 @@ export class IntegrationService {
     return this._integrationRepository.checkForDeletedOnceAndUpdate(org, page);
   }
 
-  async saveProviderPage(org: string, id: string, data: any) {
+  async saveProviderPage(
+    org: string,
+    id: string,
+    data: any,
+    // a customer chosen when the connect URL was created (public API)
+    customerId?: string
+  ) {
     const getIntegration = await this._integrationRepository.getIntegrationById(
       org,
       id
@@ -445,7 +451,7 @@ export class IntegrationService {
       org,
       String(getIntegrationInformation.id)
     );
-    await this._integrationRepository.updateIntegration(id, {
+    const saved = await this._integrationRepository.updateIntegration(id, {
       picture: getIntegrationInformation.picture,
       internalId: String(getIntegrationInformation.id),
       organizationId: org,
@@ -454,6 +460,16 @@ export class IntegrationService {
       token: getIntegrationInformation.access_token,
       profile: getIntegrationInformation.username,
     });
+
+    // The row that survives can be an older one for the same page, so the
+    // customer goes on whatever updateIntegration kept
+    if (customerId) {
+      await this._integrationRepository.updateIntegrationGroup(
+        org,
+        saved.id,
+        customerId
+      );
+    }
 
     return { success: true };
   }
@@ -540,6 +556,20 @@ export class IntegrationService {
 
   customers(orgId: string) {
     return this._integrationRepository.customers(orgId);
+  }
+
+  // Find-or-create by name, so a client retrying the same request gets the
+  // same customer instead of a duplicate
+  async createCustomer(orgId: string, name: string) {
+    const exists = await this._integrationRepository.getCustomerByName(
+      orgId,
+      name
+    );
+    if (exists) {
+      return { id: exists.id, name: exists.name };
+    }
+
+    return this._integrationRepository.createCustomer(orgId, name);
   }
 
   async updateCustomerName(orgId: string, id: string, name: string) {

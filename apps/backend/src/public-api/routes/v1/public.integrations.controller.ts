@@ -618,6 +618,16 @@ export class PublicIntegrationsController {
     return this._postsService.getMissingContent(org.id, id);
   }
 
+  @Get('/posts/:id/analytics')
+  async getPostAnalytics(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Query('date') date?: string
+  ) {
+    Sentry.metrics.count('public_api-request', 1);
+    return this._postsService.checkPostAnalytics(org.id, id, +(date || 7) || 7);
+  }
+
   @Put('/posts/:id/settings')
   async updatePostSettings(
     @GetOrgFromRequest() org: Organization,
